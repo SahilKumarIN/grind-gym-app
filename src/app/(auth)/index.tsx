@@ -1,4 +1,5 @@
 import AlertBox from "@/components/AlertBox";
+import OTPModal from "@/components/OTPModal";
 import { useAuth, useSignIn } from "@clerk/expo";
 import { AntDesign, Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
@@ -6,6 +7,7 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -29,8 +31,11 @@ const Index = () => {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  const [showOtpModal, setShowOtpModal] = useState(false);
 
+  // OTP Modal
+  const [showOTPModal, setShowOTPModal] = useState(false);
+
+  // AlertBox
   const [alert, setAlert] = useState<{
     message: string;
     type: AlertType;
@@ -41,7 +46,6 @@ const Index = () => {
     id: 0,
   });
 
-  // Show animated alert
   const showAlert = (message: string, type: AlertType) => {
     setAlert((prev) => ({
       message,
@@ -50,11 +54,48 @@ const Index = () => {
     }));
   };
 
-  // Handle Sign In
-  const handleSignIn = async () => {
-    if (!isLoaded || !signIn || signingIn) return;
+  // Finalize Clerk session
+  const finalizeSignIn = async () => {
+    if (!signIn) {
+      throw new Error("Authentication is not ready.");
+    }
 
-    if (!email.trim()) {
+    if (signIn.status !== "complete") {
+      throw new Error("Authentication is not complete.");
+    }
+
+    const { error } = await signIn.finalize({
+      navigate: ({ session }) => {
+        setShowOTPModal(false);
+        setPassword("");
+
+        if (session?.currentTask) {
+          showAlert("Additional account setup is required.", "WARNING");
+          return;
+        }
+
+        router.replace("/(app)");
+      },
+    });
+
+    if (error) {
+      throw new Error(
+        error.longMessage ||
+          error.message ||
+          "Unable to activate your session.",
+      );
+    }
+  };
+
+  // Handle email and password authentication
+  const handleSignIn = async () => {
+    if (!isLoaded || !signIn || signingIn || showOTPModal) {
+      return;
+    }
+
+    const trimmedEmail = email.trim();
+
+    if (!trimmedEmail) {
       showAlert("Please enter your email address.", "WARNING");
       return;
     }
@@ -66,42 +107,72 @@ const Index = () => {
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (!emailRegex.test(email.trim())) {
+    if (!emailRegex.test(trimmedEmail)) {
       showAlert("Please enter a valid email address.", "WARNING");
       return;
     }
 
     try {
       setSigningIn(true);
+      Keyboard.dismiss();
 
       const { error } = await signIn.password({
-        emailAddress: email.trim(),
+        emailAddress: trimmedEmail,
         password,
       });
 
       if (error) {
-        showAlert(
+        throw new Error(
           error.longMessage || error.message || "Sign in failed.",
-          "ERROR",
         );
+      }
+
+      // Authentication completed without OTP
+      if (signIn.status === "complete") {
+        await finalizeSignIn();
         return;
       }
 
-      if (signIn.status === "complete") {
-        const { error: finalizeError } = await signIn.finalize();
+      // Device verification or additional authentication
+      if (
+        signIn.status === "needs_client_trust" ||
+        signIn.status === "needs_second_factor"
+      ) {
+        const emailCodeFactor = signIn.supportedSecondFactors?.find(
+          (factor) => factor.strategy === "email_code",
+        );
 
-        if (finalizeError) {
+        if (!emailCodeFactor) {
           showAlert(
-            finalizeError.message || "Unable to activate session.",
-            "ERROR",
+            "Your account requires a different verification method.",
+            "WARNING",
           );
           return;
         }
 
-        router.replace("/(app)");
-      } else {
-        showAlert("Additional verification is required to sign in.", "WARNING");
+        // Send verification code
+        const { error: otpError } = await signIn.mfa.sendEmailCode();
+
+        if (otpError) {
+          throw new Error(
+            otpError.longMessage ||
+              otpError.message ||
+              "Unable to send verification code.",
+          );
+        }
+
+        // Clear any existing alert
+        setAlert((prev) => ({
+          ...prev,
+          message: "",
+        }));
+
+        // Open OTP Modal
+        setShowOTPModal(true);
+        return;
       }
+
+      showAlert("Additional verification is required to sign in.", "WARNING");
     } catch (error) {
       showAlert(
         error instanceof Error
@@ -112,6 +183,72 @@ const Index = () => {
     } finally {
       setSigningIn(false);
     }
+  };
+
+  // Verify OTP entered inside OTPModal
+  const handleVerifyOTP = async (otp: string): Promise<void> => {
+    if (!signIn) {
+      throw new Error("Authentication is not ready.");
+    }
+
+    // Allow retrying finalization if verification already succeeded
+    if (signIn.status === "complete") {
+      await finalizeSignIn();
+      return;
+    }
+
+    if (!/^\d{6}$/.test(otp)) {
+      throw new Error("Please enter a valid 6-digit code.");
+    }
+
+    const { error } = await signIn.mfa.verifyEmailCode({
+      code: otp,
+    });
+
+    if (error) {
+      throw new Error(
+        error.longMessage || error.message || "Invalid verification code.",
+      );
+    }
+
+    if (signIn.status === "complete") {
+      await finalizeSignIn();
+      return;
+    }
+
+    throw new Error(
+      "Verification is incomplete. Additional authentication may be required.",
+    );
+  };
+
+  // Resend OTP
+  const handleResendOTP = async (): Promise<void> => {
+    if (!signIn) {
+      throw new Error("Authentication is not ready.");
+    }
+
+    if (
+      signIn.status !== "needs_client_trust" &&
+      signIn.status !== "needs_second_factor"
+    ) {
+      throw new Error("No pending email verification.");
+    }
+
+    const { error } = await signIn.mfa.sendEmailCode();
+
+    if (error) {
+      throw new Error(
+        error.longMessage ||
+          error.message ||
+          "Unable to resend verification code.",
+      );
+    }
+  };
+
+  // Close OTP Modal
+  const handleCloseOTPModal = () => {
+    Keyboard.dismiss();
+    setShowOTPModal(false);
   };
 
   return (
@@ -163,7 +300,7 @@ const Index = () => {
                   autoComplete="email"
                   value={email}
                   onChangeText={setEmail}
-                  editable={!signingIn}
+                  editable={!signingIn && !showOTPModal}
                 />
               </View>
             </View>
@@ -185,7 +322,7 @@ const Index = () => {
                   autoComplete="current-password"
                   value={password}
                   onChangeText={setPassword}
-                  editable={!signingIn}
+                  editable={!signingIn && !showOTPModal}
                   returnKeyType="done"
                   onSubmitEditing={handleSignIn}
                 />
@@ -209,7 +346,7 @@ const Index = () => {
             {/* Forgot Password */}
             <TouchableOpacity
               style={styles.forgotPassword}
-              disabled={signingIn}
+              disabled={signingIn || showOTPModal}
               onPress={() =>
                 showAlert("Password recovery is not available yet.", "GENERAL")
               }
@@ -221,11 +358,12 @@ const Index = () => {
             <TouchableOpacity
               style={[
                 styles.signInButton,
-                (signingIn || !isLoaded) && styles.disabledButton,
+                (signingIn || !isLoaded || showOTPModal) &&
+                  styles.disabledButton,
               ]}
               activeOpacity={0.8}
               onPress={handleSignIn}
-              disabled={signingIn || !isLoaded}
+              disabled={signingIn || !isLoaded || showOTPModal}
             >
               {signingIn ? (
                 <View style={styles.loadingContainer}>
@@ -243,7 +381,7 @@ const Index = () => {
               <Text style={styles.signUpText}>Don't have an account?</Text>
 
               <TouchableOpacity
-                disabled={signingIn}
+                disabled={signingIn || showOTPModal}
                 onPress={() => router.navigate("/(auth)/signup")}
               >
                 <Text style={styles.linkText}>Sign Up</Text>
@@ -252,6 +390,15 @@ const Index = () => {
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+
+      {/* OTP Verification Modal */}
+      <OTPModal
+        visible={showOTPModal}
+        email={email.trim()}
+        onClose={handleCloseOTPModal}
+        onVerify={handleVerifyOTP}
+        onResend={handleResendOTP}
+      />
 
       {/* Animated Alert Box */}
       <AlertBox

@@ -1,8 +1,4 @@
-import {
-  AntDesign,
-  Ionicons,
-  MaterialCommunityIcons,
-} from "@expo/vector-icons";
+import { AntDesign, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 
 const _layout = () => {
@@ -29,6 +25,15 @@ const _layout = () => {
         }}
       />
       <Tabs.Screen
+        name="track-workout"
+        options={{
+          tabBarIcon: ({ color }: { color: any }) => (
+            <MaterialCommunityIcons name="dumbbell" size={18} color={color} />
+          ),
+          title: "Track",
+        }}
+      />
+      <Tabs.Screen
         name="workouts"
         options={{
           tabBarIcon: ({ color }: { color: any }) => (
@@ -42,6 +47,24 @@ const _layout = () => {
         }}
       />
       <Tabs.Screen
+        name="article"
+        options={{
+          tabBarIcon: ({ color }: { color: any }) => (
+            <MaterialCommunityIcons name="book" size={18} color={color} />
+          ),
+          title: "Articles",
+        }}
+      />
+      <Tabs.Screen
+        name="history"
+        options={{
+          tabBarIcon: ({ color }: { color: any }) => (
+            <MaterialCommunityIcons name="history" size={18} color={color} />
+          ),
+          title: "History",
+        }}
+      />
+      {/* <Tabs.Screen
         name="profile"
         options={{
           tabBarIcon: ({ color }: { color: any }) => (
@@ -49,7 +72,7 @@ const _layout = () => {
           ),
           title: "Profile",
         }}
-      />
+      /> */}
     </Tabs>
   );
 };

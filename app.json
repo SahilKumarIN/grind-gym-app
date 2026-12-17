@@ -33,10 +33,19 @@
           "imageWidth": 76
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow GRIND to access your photos to update your profile picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "@clerk/expo",
       "expo-secure-store",
       "expo-web-browser",
-      "@clerk/expo-native-components"
+      "@clerk/expo-native-components",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,

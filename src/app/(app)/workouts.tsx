@@ -1,6 +1,7 @@
 import SafeAreaView from "@/components/SafeAreaView";
 import { hygraphRequest } from "@/services/hygraph";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -300,7 +301,17 @@ const Workouts = () => {
   // Render individual exercise
   const renderExercise = ({ item }: { item: Exercise }) => {
     return (
-      <View style={styles.exerciseCard}>
+      <TouchableOpacity
+        onPress={() =>
+          router.navigate({
+            pathname: "/screens/workout/[slug]",
+            params: {
+              slug: item.slug,
+            },
+          })
+        }
+        style={styles.exerciseCard}
+      >
         {/* Exercise Thumbnail */}
         {item.thumbnail?.url ? (
           <Image
@@ -338,7 +349,7 @@ const Workouts = () => {
             )}
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 

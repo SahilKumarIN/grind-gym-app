@@ -1,7 +1,13 @@
 import { AntDesign, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { useEffect } from "react";
+import { StatusBar } from "react-native";
 
 const _layout = () => {
+  useEffect(() => {
+    StatusBar.setBarStyle("dark-content");
+  }, []);
+
   return (
     <Tabs
       screenOptions={{

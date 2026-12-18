@@ -130,6 +130,108 @@ const SAVE_USER_PROFILE = `
   }
 `;
 
+// Account cleanup for the existing private prototype.
+// Production: perform this operation in a trusted, authenticated function.
+const GET_ACCOUNT_RECORDS = `
+  query GetAccountRecords($clerkId: String!, $stage: Stage!) {
+    workouts(where: { clerkId: $clerkId }, stage: $stage, first: 100) {
+      id
+      clerkId
+    }
+    userProfile(where: { clerkId: $clerkId }, stage: $stage) {
+      id
+      clerkId
+    }
+  }
+`;
+
+const DELETE_WORKOUT = `
+  mutation DeleteAccountWorkout($id: ID!) {
+    deleteWorkout(where: { id: $id }) { id }
+  }
+`;
+
+const DELETE_PROFILE = `
+  mutation DeleteAccountProfile($id: ID!) {
+    deleteUserProfile(where: { id: $id }) { id }
+  }
+`;
+
+type AccountRecord = { id: string; clerkId: string };
+type AccountRecords = {
+  workouts: AccountRecord[];
+  userProfile: AccountRecord | null;
+};
+
+const deleteAssociatedData = async (
+  clerkId: string,
+  assertActiveUser: () => void,
+) => {
+  const deletedIds = new Set<string>();
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  for (const stage of ["DRAFT", "PUBLISHED"] as const) {
+    let staleReads = 0;
+    while (true) {
+      assertActiveUser();
+      const records = await hygraphRequest<AccountRecords>(
+        GET_ACCOUNT_RECORDS,
+        { clerkId, stage },
+      );
+      if (
+        !Array.isArray(records.workouts) ||
+        (records.userProfile !== null && !records.userProfile?.id)
+      ) {
+        throw new Error("Unable to verify account records.");
+      }
+      const entries = [
+        ...records.workouts,
+        ...(records.userProfile ? [records.userProfile] : []),
+      ];
+      if (entries.some((entry) => !entry.id || entry.clerkId !== clerkId)) {
+        throw new Error("Account ownership mismatch.");
+      }
+      if (!entries.length) break;
+      const pending = records.workouts.length ? records.workouts : entries;
+      let progress = false;
+      for (const entry of pending) {
+        if (deletedIds.has(entry.id)) continue;
+        assertActiveUser();
+        if (records.workouts.length) {
+          await hygraphRequest(DELETE_WORKOUT, { id: entry.id });
+        } else {
+          await hygraphRequest(DELETE_PROFILE, { id: entry.id });
+        }
+        deletedIds.add(entry.id);
+        progress = true;
+      }
+      staleReads = progress ? 0 : staleReads + 1;
+      if (staleReads >= 7) {
+        throw new Error(
+          `Hygraph still returns account records in ${stage}. Check the Content API and retry.`,
+        );
+      }
+      await wait(Math.min(500 * 2 ** staleReads, 4000));
+    }
+  }
+  for (const stage of ["DRAFT", "PUBLISHED"] as const) {
+    assertActiveUser();
+    const records = await hygraphRequest<AccountRecords>(GET_ACCOUNT_RECORDS, {
+      clerkId,
+      stage,
+    });
+    if (
+      !Array.isArray(records.workouts) ||
+      records.workouts.length ||
+      records.userProfile !== null
+    ) {
+      throw new Error(
+        `Account data remains in ${stage}. Please retry deletion.`,
+      );
+    }
+  }
+};
+
 // ======================================================
 // CONSTANTS
 // ======================================================
@@ -315,6 +417,7 @@ const Profile = () => {
   const [saving, setSaving] = useState(false);
 
   const [signingOut, setSigningOut] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -389,7 +492,12 @@ const Profile = () => {
     : null;
 
   const isBusy =
-    saving || signingOut || updatingName || uploadingPhoto || refreshing;
+    saving ||
+    signingOut ||
+    updatingName ||
+    uploadingPhoto ||
+    refreshing ||
+    deletingAccount;
 
   const hasChanges =
     JSON.stringify(form) !== JSON.stringify(profileToForm(profile));
@@ -414,7 +522,7 @@ const Profile = () => {
 
   const fetchProfile = useCallback(
     async (isRefreshing = false) => {
-      if (!isLoaded || savingRef.current) {
+      if (!isLoaded || savingRef.current || accountUpdateRef.current) {
         return;
       }
 
@@ -1056,6 +1164,8 @@ const Profile = () => {
 
             try {
               await signOut();
+              router.dismissAll();
+              router.replace("/(auth)");
             } catch (error) {
               console.error("Sign out error:", error);
 
@@ -1066,6 +1176,69 @@ const Profile = () => {
               if (mountedRef.current) {
                 setSigningOut(false);
               }
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  // Delete associated Hygraph records before deleting the Clerk account.
+  const handleDeleteAccount = () => {
+    if (
+      !user ||
+      isBusy ||
+      accountUpdateRef.current ||
+      savingRef.current ||
+      signingOutRef.current
+    )
+      return;
+
+    const currentUserId = user.id;
+    Alert.alert(
+      "Delete Account?",
+      "Your account, fitness profile and workout history will be permanently deleted. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete Account",
+          style: "destructive",
+          onPress: async () => {
+            if (
+              activeUserRef.current !== currentUserId ||
+              accountUpdateRef.current ||
+              savingRef.current ||
+              signingOutRef.current
+            )
+              return;
+
+            accountUpdateRef.current = true;
+            setDeletingAccount(true);
+            Keyboard.dismiss();
+            try {
+              requestRef.current?.abort();
+              const assertActiveUser = () => {
+                if (activeUserRef.current !== currentUserId) {
+                  throw new Error("Account changed. Deletion stopped.");
+                }
+              };
+              await deleteAssociatedData(currentUserId, assertActiveUser);
+              assertActiveUser();
+              await user.delete();
+              router.dismissAll();
+              router.replace("/(auth)");
+            } catch (error) {
+              showAlert(
+                getErrorMessage(
+                  error,
+                  "Deletion incomplete. Some data may already be removed. Please retry.",
+                ),
+                "ERROR",
+              );
+              return;
+            } finally {
+              accountUpdateRef.current = false;
+              if (mountedRef.current) setDeletingAccount(false);
             }
           },
         },
@@ -1090,6 +1263,7 @@ const Profile = () => {
           alignItems: "center",
           justifyContent: "center",
         }}
+        disabled={deletingAccount}
         onPress={() => router.canGoBack() && router.back()}
       >
         <MaterialCommunityIcons name="arrow-left" size={24} color={"#166534"} />
@@ -1692,6 +1866,32 @@ const Profile = () => {
                 {signingOut ? "Signing Out..." : "Sign Out"}
               </Text>
 
+              <Feather name="chevron-right" size={21} color="#DC2626" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.deleteAccountButton,
+                isBusy && styles.disabledButton,
+              ]}
+              activeOpacity={0.8}
+              disabled={isBusy}
+              accessibilityRole="button"
+              onPress={handleDeleteAccount}
+            >
+              {deletingAccount ? (
+                <ActivityIndicator size="small" color="#DC2626" />
+              ) : (
+                <Feather name="trash-2" size={21} color="#DC2626" />
+              )}
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={styles.signOutText}>
+                  {deletingAccount ? "Deleting Account..." : "Delete Account"}
+                </Text>
+                <Text style={styles.deleteAccountDescription}>
+                  Permanently delete your account and fitness data.
+                </Text>
+              </View>
               <Feather name="chevron-right" size={21} color="#DC2626" />
             </TouchableOpacity>
 
@@ -2461,6 +2661,21 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
     color: "#DC2626",
+  },
+
+  deleteAccountButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 12,
+    padding: 16,
+  },
+  deleteAccountDescription: {
+    fontSize: 12,
+    color: "#737373",
   },
 
   // Edit Profile Modal

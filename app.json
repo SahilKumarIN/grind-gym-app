@@ -4,7 +4,7 @@
     "slug": "grind-gym-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/logo.png",
+    "icon": "./assets/images/app-logo.png",
     "scheme": "grindgymapp",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -12,23 +12,24 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/logo.png"
+        "backgroundColor": "#F0FDF4",
+        "foregroundImage": "./assets/images/app-logo.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.krsahil.grindgymapp"
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/images/logo.png"
+      "favicon": "./assets/images/app-logo.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#F0FDF4",
           "image": "./assets/images/logo.png",
-          "imageWidth": 76
+          "imageWidth": 200
         }
       ],
       [
@@ -48,6 +49,16 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "4e279905-cd76-4f8d-b461-182bda2ed81e"
+      }
     }
   }
 }
